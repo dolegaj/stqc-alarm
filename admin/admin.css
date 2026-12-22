@@ -152,6 +152,12 @@ input.code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 
 .note.red { background: #2a1416; color: #ffc2bc; }
 .foot { color: var(--tx3); font-size: 12px; margin-top: 22px; text-align: center; }
 
+/* łączenie kodem */
+.pcode { width: 100%; font: 16px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: var(--tx2); background: var(--card2);
+  border: 0; border-radius: 12px; padding: 10px 12px; margin-top: 10px; resize: none; word-break: break-all; }
+.todo { margin: 8px 0; padding-left: 20px; }
+.todo li { margin: 6px 0; }
+
 /* komunikaty */
 #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 22px); transform: translateX(-50%) translateY(30px);
   background: #26303d; color: #fff; padding: 12px 18px; border-radius: 14px; font-size: 15px; max-width: calc(100% - 32px);

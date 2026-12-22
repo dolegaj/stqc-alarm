@@ -5,10 +5,11 @@ self.STQC_DB = "stqc-admin";               // osobna pamięć – nie miesza si�
 importScripts("../common.js", "store.js");
 
 var CACHE = "stqc-admin-" + STQC.VERSION + "-1";
-var FILES = ["./", "index.html", "admin.css", "admin.js", "store.js", "../common.js", "manifest.webmanifest",
-  "icons/icon-192.png", "icons/apple-touch-icon.png", "icons/badge-72.png"];
+var SHARED = ["../common.js", "../phonecode.js"];
+var FILES = SHARED.concat(["./", "index.html", "admin.css", "admin.js", "store.js", "manifest.webmanifest",
+  "icons/icon-192.png", "icons/apple-touch-icon.png", "icons/badge-72.png"]);
 var SCOPE = new URL("./", self.registration.scope).pathname;
-var COMMON = new URL("../common.js", self.registration.scope).pathname;
+SHARED = SHARED.map(function (f) { return new URL(f, self.registration.scope).pathname; });
 
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(FILES); }).then(function () { return self.skipWaiting(); }));
@@ -27,7 +28,7 @@ self.addEventListener("fetch", function (e) {
   if (req.method !== "GET") return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.indexOf(SCOPE) !== 0 && url.pathname !== COMMON) return;
+  if (url.pathname.indexOf(SCOPE) !== 0 && SHARED.indexOf(url.pathname) < 0) return;
   e.respondWith(fetch(req, { cache: "no-cache" }).then(function (res) {
     if (res && res.ok && res.type === "basic") {
       var copy = res.clone();
@@ -61,7 +62,7 @@ self.addEventListener("push", function (e) {
   var jobs = [self.registration.showNotification(d.title || "STQC Admin", opts)];
   if (ev) jobs.push(ADM.addEvents([ev]));
   if ((bad || alarm) && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(1));
-  if (d.tag === "adm-ok" || d.tag === "adm-test") jobs.push(STQC.patchCfg({ pushOkAt: Date.now() }));
+  jobs.push(STQC.gotPush(d.tag));
   e.waitUntil(Promise.all(jobs.map(function (p) { return Promise.resolve(p).catch(function () {}); }))
     .then(function () { return tell({ type: "push", id: opts.data.id, tag: opts.tag }); }));
 });

@@ -31,7 +31,8 @@ a { color: var(--red2); }
 
 /* karty */
 .card { background: var(--card); border-radius: var(--r); padding: 16px; margin-top: 12px; }
-.card.alarmcard { background: #2a1416; cursor: pointer; }
+.card.bad, .card.alarmcard { background: #2a1416; }
+.card.alarmcard { cursor: pointer; }
 .card.alarmcard .k { color: var(--red2); font-weight: 700; font-size: 13px; }
 .card.alarmcard .t { font-size: 20px; font-weight: 700; margin: 4px 0; }
 label.lbl { display: block; font-weight: 700; margin: 16px 0 6px; }
@@ -98,6 +99,12 @@ input.code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 
 .codebox b { flex: 1; font-size: 22px; }
 .note { background: #2b2412; color: #ffd27a; border-radius: 14px; padding: 12px 14px; font-size: 14px; margin-top: 12px; }
 .note.blue { background: #13233a; color: #a9cdff; }
+
+/* łączenie kodem */
+.pcode { width: 100%; font: 16px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: var(--tx2); background: var(--card2);
+  border: 0; border-radius: 12px; padding: 10px 12px; margin-top: 10px; resize: none; word-break: break-all; }
+.todo { margin: 8px 0; padding-left: 20px; }
+.todo li { margin: 6px 0; }
 
 /* historia */
 .hist { padding: 10px 0; border-top: 1px solid var(--line); color: var(--tx2); font-size: 14px; cursor: pointer; }

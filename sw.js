@@ -3,7 +3,7 @@
 importScripts("common.js");
 
 var CACHE = "stqc-alarm-" + STQC.VERSION;
-var FILES = ["./", "index.html", "app.css", "app.js", "common.js", "manifest.webmanifest",
+var FILES = ["./", "index.html", "app.css", "app.js", "common.js", "phonecode.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/apple-touch-icon.png", "icons/badge-72.png"];
 
 self.addEventListener("install", function (e) {
@@ -48,13 +48,13 @@ function tell(msg) {
 }
 
 /* Alarm z powiadomienia: zapis w historii (aplikacja pokaże go od razu po otwarciu) i potwierdzenie
- * dostarczenia do dekodera – druh widnieje jako „odebrał alarm”, zanim jeszcze otworzy aplikację. */
+ * dostarczenia do dekodera – druh widnieje jako „odebrał alarm”, zanim jeszcze otworzy aplikację (nie przez ntfy.sh). */
 async function storeAlarm(a) {
   a.recv = Date.now();
   a.push = true;
   var isNew = await STQC.addAlarm(a);
   var cfg = await STQC.getCfg();
-  if (!STQC.paired(cfg) || String(a.id).indexOf("local.") === 0) return;
+  if (!STQC.paired(cfg) || !STQC.canSend(cfg) || String(a.id).indexOf("local.") === 0) return;
   var list = await STQC.alarms();
   var cur = list.filter(function (x) { return x.id === a.id; })[0];
   if (cur && !cur.acked) {
@@ -75,20 +75,21 @@ self.addEventListener("push", function (e) {
     vibrate: alarm ? [900, 400, 900, 400, 900] : [200]
   };
   var maxActions = (self.Notification && self.Notification.maxActions) || 0;
-  if (alarm && maxActions >= 2 && d.id) { // Android/komputer: odpowiedź prosto z powiadomienia (iPhone tego nie ma)
-    opts.actions = [{ action: "go", title: "✅ Jadę" }, { action: "no", title: "❌ Nie jadę" }];
-  }
+  var show = function () { return self.registration.showNotification(d.title || "STQC Alarm", opts); };
   if (d.t === "inc") { // karta zdarzenia: adres i rodzaj (AI dekodera) – zwykłe powiadomienie, bez syreny
     opts.requireInteraction = false;
     opts.vibrate = [250, 120, 250];
   }
-  var jobs = [self.registration.showNotification(d.title || "STQC Alarm", opts)];
+  // Android/komputer: odpowiedź prosto z powiadomienia, jeśli serwer ją przyjmie (iPhone przycisków nie ma)
+  var jobs = [!(alarm && maxActions >= 2 && d.id) ? show() : STQC.getCfg().then(function (c) {
+    if (STQC.canSend(c)) opts.actions = [{ action: "go", title: "✅ Jadę" }, { action: "no", title: "❌ Nie jadę" }];
+  }).catch(function () {}).then(show)];
   if (alarm && d.a && d.a.id) jobs.push(storeAlarm(d.a));
   if (d.t === "inc" && d.a && d.a.id) {
     jobs.push(STQC.alarmUpdate(d.a.id, function (x) { if (!x.inc || (x.inc.upd || 0) <= (d.a.upd || 0)) x.inc = d.a; }));
   }
   if (alarm && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(1));
-  if (d.tag === "stqc-ok" || d.t === "test") jobs.push(STQC.patchCfg({ pushOkAt: Date.now() }));
+  jobs.push(STQC.gotPush(d.tag));
   e.waitUntil(Promise.all(jobs.map(function (p) { return Promise.resolve(p).catch(function () {}); }))
     .then(function () { return tell({ type: "push", t: d.t || "", id: d.id || "", tag: d.tag || "" }); }));
 });

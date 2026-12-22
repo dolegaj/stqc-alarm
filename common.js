@@ -3,7 +3,7 @@
  * i aplikacja na Androida (Crypto.java). Sprawdzane testem tests/test_web.py. */
 "use strict";
 var STQC = (function () {
-  var VERSION = "1.1.1";
+  var VERSION = "1.2.0";
   var APP = "web-" + VERSION;
   var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   var PREFIX = "S1.";
@@ -176,6 +176,7 @@ var STQC = (function () {
     return Object.assign({ v: 1, t: t, m: c.member, n: c.name || "", r: c.roles || [], app: APP }, extra || {});
   }
   async function publish(c, obj, timeoutMs) {
+    if (!canSend(c)) throw new Error("ntfy.sh nie przyjmuje wiadomości ze stron internetowych");
     var body = await encrypt(c.key, obj);
     var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
     var timer = ctl ? setTimeout(function () { ctl.abort(); }, timeoutMs || 15000) : 0;
@@ -187,6 +188,58 @@ var STQC = (function () {
     } finally {
       if (timer) clearTimeout(timer);
     }
+  }
+
+  // ------------------------------------------------------------------ telefon, który nie może nic wysłać
+  /* ntfy.sh od 17 grudnia 2026 nie przyjmuje wiadomości ze stron internetowych, także z aplikacji na ekranie
+   * początkowym iPhone'a (odbierać wolno nadal). Dekoder mówi więc wszystko sam (beacon, welcome, st), a dane telefonu
+   * przenosi człowiek jako kod (phonecode.js -> app/phonecode.py). Własny serwer ntfy: aplikacja pisze sama jak dotąd. */
+  function canSend(c) {
+    try { return !/(^|\.)ntfy\.sh$/.test(new URL(base(c.server)).hostname); } catch (e) { return true; }
+  }
+  /** Zwykły alfabet base64: w „_” i „-” Telegram i WhatsApp widzą formatowanie. Dekoder czyta oba. */
+  async function pairCode(keyB64, obj) {
+    return (await encrypt(keyB64, obj)).replace(/-/g, "+").replace(/_/g, "/");
+  }
+  /** Co dekoder mówi o sobie. „w” – skróty adresów powiadomień, które zna (dekoder starszy niż 1.9.7 ich nie podaje). */
+  function heard(c, o, srv) {
+    if (srv < (c.heardAt || 0)) return c;              // nadrobiona starsza wiadomość
+    c.heardAt = srv;
+    ["ver", "vapid", "unit"].forEach(function (k) { if (o[k]) c[k] = String(o[k]); });
+    if (o.bot !== undefined) c.bot = String(o.bot).replace(/\W/g, "");
+    c.w = Array.isArray(o.w) ? o.w : null;
+    if (c.w && c.pushMark && c.w.indexOf(c.pushMark) >= 0 && !c.linkedAt) c.linkedAt = Date.now();
+    return c;
+  }
+  /** Adres powiadomień telefonu, który pojedzie w kodzie (fresh: subskrypcja założona przed chwilą). */
+  async function setSub(sub, fresh) {
+    var ep = sub.endpoint, mark = (await sha256hex(ep)).slice(0, 12);
+    return updateCfg(function (c) {
+      if (fresh || c.pushEndpoint !== ep) {
+        Object.assign(c, { pushEndpoint: ep, pushVapid: c.vapid, pushSentAt: 0, pushOkAt: 0 });   // dekoder go nie ma
+      }
+      c.pushMark = mark;
+      return c;
+    });
+  }
+  /** Przyszło powiadomienie – dekoder ma adres tego telefonu. */
+  function gotPush(tag) {
+    return updateCfg(function (c) {
+      c.pushOkAt = Date.now();
+      c.linkedAt = c.linkedAt || c.pushOkAt;
+      if (/-ok$/.test(tag)) c.recode = false;          // potwierdzenie nowego kodu
+      return c;
+    });
+  }
+  /** Czy dekoder ma adres powiadomień tego telefonu: jest na liście „w” albo coś przyszło po jej wysłaniu. */
+  function known(c, sub) {
+    if (!sub || c.pushEndpoint !== sub.endpoint) return false;
+    if (!c.w) return !!(c.pushSentAt || c.pushOkAt);
+    return c.w.indexOf(c.pushMark) >= 0 || (c.pushOkAt || 0) > c.heardAt * 1000;
+  }
+  /** Czy pokazać kod: dekoder nie zna adresu telefonu, telefon bez powiadomień nie jest połączony albo zmieniono dane. */
+  function needCode(c, sub) {
+    return !canSend(c) && !!c.w && (!!c.recode || (sub ? !known(c, sub) : !c.linkedAt));
   }
 
   function label(my) {
@@ -210,6 +263,7 @@ var STQC = (function () {
     kvGet: kvGet, kvUpdate: kvUpdate,
     alarms: alarms, addAlarm: addAlarm, alarmUpdate: alarmUpdate, putField: putField, setMy: setMy,
     setMyState: setMyState, clearAlarms: clearAlarms, message: message, publish: publish, label: label,
-    stateLabel: stateLabel
+    stateLabel: stateLabel, canSend: canSend, pairCode: pairCode, heard: heard, setSub: setSub, gotPush: gotPush,
+    known: known, needCode: needCode
   };
 })();

@@ -1,7 +1,7 @@
 # STQC Alarm 🚨
 
-Alarmy jednostki OSP na telefonie: **✅ Jadę · ⏱ 5 min · ⏱ 10 min · ❌ Nie jadę** i wspólna lista „kto jedzie” —
-na iPhonie i na Androidzie, w jednej zbiórce.
+Alarmy jednostki OSP na telefonie i wspólna lista „kto jedzie” — na iPhonie i na Androidzie, w jednej zbiórce.
+Na Androidzie są też przyciski **✅ Jadę · ⏱ 5 min · ⏱ 10 min · ❌ Nie jadę**.
 
 **Aplikacja:** https://dolegaj.github.io/stqc-alarm/
 
@@ -11,7 +11,14 @@ na iPhonie i na Androidzie, w jednej zbiórce.
 2. **Udostępnij** → **„Do ekranu początkowego”** → **Dodaj**.
 3. Uruchom **STQC Alarm** z ekranu początkowego, wpisz **kod drużyny** i swoje imię.
 4. Stuknij **Włącz powiadomienia** → **Pozwalaj**.
-5. *Ustawienia → Skupienie → Nie przeszkadzać → Aplikacje* → dodaj **STQC Alarm**.
+5. Aplikacja pokaże **kod z iPhone'a** — wyślij go przyciskiem botowi drużyny na Telegramie albo osobie, która obsługuje
+   dekoder (wkleja go w programie, w zakładce *Drużyna*). Po chwili przyjdzie powiadomienie potwierdzające.
+   Potrzebny STQC Decoder 1.9.7 lub nowszy.
+6. *Ustawienia → Skupienie → Nie przeszkadzać → Aplikacje* → dodaj **STQC Alarm**.
+
+**Odpowiedź na alarm z iPhone'a:** przyciskami pod alarmem **na Telegramie** albo w darmowej aplikacji **ntfy** z App Store.
+Serwer ntfy.sh od 17 grudnia 2026 nie przyjmuje wiadomości ze stron internetowych, a ta aplikacja jest stroną — alarmy
+i lista „kto jedzie” działają, ale odpowiedź stąd by nie wyszła. Z własnym serwerem ntfy przyciski są też w aplikacji.
 
 ## Android
 
@@ -38,8 +45,10 @@ początkowego (niebieska ikona). Przychodzą do niej powiadomienia o każdym sel
 (*„Zello nie działa”*, *„Zello Bridge nie działa”*, wejście audio, Telegram, błędy programu) i o powrocie do normy,
 o starcie i zamknięciu dekodera, a po alarmie **korespondencja AI do czytania**. Na żywo widać stan dekodera i historię.
 
-Włączasz w programie: *Drużyna → 🛡 Panel administratora → Włącz* i skanujesz kod QR aparatem iPhone'a. Kod
-administratora jest osobny — druhowie z kodem drużyny nic z tego nie widzą. Wymagany STQC Decoder 1.9.5 i iOS 16.4+.
+Włączasz w programie: *Drużyna → 🛡 Panel administratora → Włącz* i skanujesz kod QR aparatem iPhone'a. Po stuknięciu
+*Włącz powiadomienia* aplikacja pokaże **kod z iPhone'a** — wyślij go swojemu botowi na Telegramie albo wklej w programie
+pod kodem QR. Kod administratora jest osobny — druhowie z kodem drużyny nic z tego nie widzą. Wymagany STQC Decoder 1.9.7
+i iOS 16.4+.
 
 ## Aktualizacje programu STQC Decoder
 
