@@ -349,8 +349,12 @@
       var z = s.zello;
       if (z.on) sub.push(z.mode === "bridge" ? "przez Zello Bridge" + (z.dev ? " (" + esc(z.dev) + ")" : "") :
         "własne konto" + (z.dev ? " · kanał " + esc(z.dev) : ""));
-      if (z.on && z.mode === "bridge" && z.br != null) sub.push(z.br ? "program Zello Bridge działa" : "program Zello Bridge NIE odpowiada");
-      if (z.relay) sub.push(z.relay.on ? "radio przekazywane · opóźnienie ok. " + esc(z.relay.ms) + " ms" : "radio NIE jest przekazywane");
+      if (z.steps) sub.push('<span class="chain">' + z.steps.map(function (x) {
+        return '<i class="' + (x[1] === true ? "ok" : x[1] === false ? "bad" : "") + '"></i><b>' + esc(x[0]) + "</b> " + esc(x[2]);
+      }).join("<br>") + "</span>");
+      else if (z.on && z.mode === "bridge" && z.br != null) sub.push(z.br ? "program Zello Bridge działa" : "program Zello Bridge NIE odpowiada");
+      if (z.on && z.br === false && z.why) sub.push('<span class="bad">' + esc(z.why) + "</span>");
+      else if (z.relay) sub.push(z.relay.on ? "radio przekazywane · opóźnienie ok. " + esc(z.relay.ms) + " ms" : "radio NIE jest przekazywane");
     }
     if (x.i) sub.push((x.ok ? "ostatnio: " : "błąd: ") + esc(x.i) + (x.ts ? " · " + esc(when(x.ts)) : ""));
     var on = c[0] === "zello" ? s.zello && s.zello.on : x.on;

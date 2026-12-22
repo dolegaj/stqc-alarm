@@ -80,6 +80,11 @@ input.code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 
 .check .ct { flex: 1; min-width: 0; }
 .check .ct b { font-weight: 650; }
 .check .ct small { display: block; color: var(--tx3); font-size: 12.5px; margin-top: 2px; word-break: break-word; }
+.check .ct small span.bad { color: var(--red2); }
+.chain b { color: var(--tx2); }
+.chain i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; background: var(--tx3); }
+.chain i.ok { background: var(--green); }
+.chain i.bad { background: var(--red); }
 .check .st { flex: none; font-size: 13px; font-weight: 700; padding: 3px 9px; border-radius: 99px; background: var(--card2); color: var(--tx2); }
 .check .st.ok { background: #1faa5e26; color: var(--green2); }
 .check .st.bad { background: #e5281f2e; color: var(--red2); }
