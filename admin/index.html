@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>STQC Admin</title>
+  <meta name="description" content="Panel administratora dekodera STQC: powiadomienia o alarmach i problemach, stan na żywo, korespondencja AI do czytania.">
+  <meta name="theme-color" content="#0b0d10">
+  <meta name="color-scheme" content="dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="STQC Admin">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="referrer" content="no-referrer">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <main id="main" aria-live="polite"></main>
+  <div id="toast" role="status"></div>
+  <dialog id="dlg"><h3 id="dlgT"></h3><div id="dlgB"></div><div class="btns" id="dlgBtns"></div></dialog>
+  <noscript><p style="padding:20px">STQC Admin wymaga włączonej obsługi JavaScript.</p></noscript>
+  <script>self.STQC_DB = "stqc-admin";</script>
+  <script src="../common.js"></script>
+  <script src="store.js"></script>
+  <script src="admin.js"></script>
+</body>
+</html>

@@ -31,6 +31,16 @@ wróć przyciskiem Wstecz, a aktualizacja ruszy sama. Po instalacji nasłuch ala
 *„STQC Alarm … zainstalowana”*). Wersję 1.1 aktualizujesz raz ręcznie:
 pobierz nowy plik APK i zainstaluj na starej aplikacji — kod drużyny i historia zostają.
 
+## STQC Admin — panel administratora (iPhone)
+
+Dla osoby, która prowadzi dekoder: **https://dolegaj.github.io/stqc-alarm/admin/** — osobna aplikacja z ekranu
+początkowego (niebieska ikona). Przychodzą do niej powiadomienia o każdym selekcie (z wynikiem wysyłki), o problemach
+(*„Zello nie działa”*, *„Zello Bridge nie działa”*, wejście audio, Telegram, błędy programu) i o powrocie do normy,
+o starcie i zamknięciu dekodera, a po alarmie **korespondencja AI do czytania**. Na żywo widać stan dekodera i historię.
+
+Włączasz w programie: *Drużyna → 🛡 Panel administratora → Włącz* i skanujesz kod QR aparatem iPhone'a. Kod
+administratora jest osobny — druhowie z kodem drużyny nic z tego nie widzą. Wymagany STQC Decoder 1.9.5 i iOS 16.4+.
+
 ## Aktualizacje programu STQC Decoder
 
 Program na komputerze sprawdza `update.json` z tego repozytorium (podpisany cyfrowo przez autora programu) i z

@@ -23,6 +23,7 @@ self.addEventListener("fetch", function (e) {
   if (req.method !== "GET") return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin || /\.apk$/.test(url.pathname)) return;
+  if (url.pathname.indexOf(new URL("admin/", self.registration.scope).pathname) === 0) return; // STQC Admin – osobna aplikacja
   e.respondWith(fetch(req, { cache: "no-cache" }).then(function (res) {
     if (res && res.ok && res.type === "basic") {
       var copy = res.clone();

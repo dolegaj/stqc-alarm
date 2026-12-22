@@ -3,7 +3,7 @@
  * i aplikacja na Androida (Crypto.java). Sprawdzane testem tests/test_web.py. */
 "use strict";
 var STQC = (function () {
-  var VERSION = "1.1.0";
+  var VERSION = "1.1.1";
   var APP = "web-" + VERSION;
   var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   var PREFIX = "S1.";
@@ -98,7 +98,7 @@ var STQC = (function () {
   function idb() {
     if (!dbp) {
       dbp = new Promise(function (res, rej) {
-        var r = indexedDB.open("stqc-alarm", 1);
+        var r = indexedDB.open(self.STQC_DB || "stqc-alarm", 1); // STQC Admin: własna baza („stqc-admin”)
         r.onupgradeneeded = function () { r.result.createObjectStore("kv"); };
         r.onsuccess = function () {
           var d = r.result;
@@ -207,6 +207,7 @@ var STQC = (function () {
     VERSION: VERSION, APP: APP, DEFAULT_SERVER: DEFAULT_SERVER, normalize: normalize, format: format, base: base,
     b64u: b64u, b64uDecode: b64uDecode, randomHex: randomHex, sha256hex: sha256hex, derive: derive,
     encrypt: encrypt, decrypt: decrypt, getCfg: getCfg, updateCfg: updateCfg, patchCfg: patchCfg, paired: paired,
+    kvGet: kvGet, kvUpdate: kvUpdate,
     alarms: alarms, addAlarm: addAlarm, alarmUpdate: alarmUpdate, putField: putField, setMy: setMy,
     setMyState: setMyState, clearAlarms: clearAlarms, message: message, publish: publish, label: label,
     stateLabel: stateLabel
