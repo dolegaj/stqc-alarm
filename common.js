@@ -3,7 +3,7 @@
  * i aplikacja na Androida (Crypto.java). Sprawdzane testem tests/test_web.py. */
 "use strict";
 var STQC = (function () {
-  var VERSION = "1.2.0";
+  var VERSION = "1.3.0";
   var APP = "web-" + VERSION;
   var ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
   var PREFIX = "S1.";
@@ -175,28 +175,41 @@ var STQC = (function () {
   function message(c, t, extra) {
     return Object.assign({ v: 1, t: t, m: c.member, n: c.name || "", r: c.roles || [], app: APP }, extra || {});
   }
-  async function publish(c, obj, timeoutMs) {
-    if (!canSend(c)) throw new Error("ntfy.sh nie przyjmuje wiadomości ze stron internetowych");
-    var body = await encrypt(c.key, obj);
-    var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    var timer = ctl ? setTimeout(function () { ctl.abort(); }, timeoutMs || 15000) : 0;
+  /* ntfy.sh od 17 grudnia 2026 nie przyjmuje wiadomości ze stron internetowych, także z aplikacji na ekranie
+   * początkowym iPhone'a (odbierać wolno nadal). Aplikacja pisze więc przez serwer odpowiedzi (server/): jego adres
+   * (mbox) podaje dekoder, dopóki sam jest z nim połączony. Własny serwer ntfy przyjmuje wszystko bez pomocy.
+   * Gdy nie ma ani jednego, ani drugiego, dane telefonu przenosi człowiek (pairCode), a dekoder mówi wszystko sam. */
+  function canSend(c) {
+    if (c.mbox) return true;
+    try { return !/(^|\.)ntfy\.sh$/.test(new URL(base(c.server)).hostname); } catch (e) { return true; }
+  }
+  /** Wiadomość do dekodera. Nieudaną próbę ponawia, aż minie ms: po wybudzeniu telefonu pierwsza często zawodzi. */
+  async function publish(c, obj, ms) {
+    if (!canSend(c)) throw new Error("telefon nie ma jak napisać do dekodera");
+    var url = (c.mbox || base(c.server)) + "/" + c.respTopic, body = await encrypt(c.key, obj);
+    for (var end = Date.now() + (ms || 10000), pause = 700; ; pause *= 2) {
+      try {
+        return await post(url, body, end - Date.now());
+      } catch (e) {
+        if (Date.now() + pause > end) {
+          throw new Error(navigator.onLine === false ? "brak internetu" : e.status ? "serwer odmawia (" + e.status + ")" :
+            "serwer nie odpowiada");
+        }
+      }
+      await new Promise(function (r) { setTimeout(r, pause); });
+    }
+  }
+  async function post(url, body, ms) {
+    var ctl = new AbortController(), timer = setTimeout(function () { ctl.abort(); }, ms);
     try {
-      var r = await fetch(base(c.server) + "/" + c.respTopic, { method: "POST", body: body, cache: "no-store",
-        signal: ctl ? ctl.signal : undefined });
-      if (!r.ok) throw new Error(r.status === 429 ? "limit serwera ntfy (429)" : "HTTP " + r.status);
-      return true;
+      var r = await fetch(url, { method: "POST", body: body, cache: "no-store", signal: ctl.signal });
+      if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status });
     } finally {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
     }
   }
 
-  // ------------------------------------------------------------------ telefon, który nie może nic wysłać
-  /* ntfy.sh od 17 grudnia 2026 nie przyjmuje wiadomości ze stron internetowych, także z aplikacji na ekranie
-   * początkowym iPhone'a (odbierać wolno nadal). Dekoder mówi więc wszystko sam (beacon, welcome, st), a dane telefonu
-   * przenosi człowiek jako kod (phonecode.js -> app/phonecode.py). Własny serwer ntfy: aplikacja pisze sama jak dotąd. */
-  function canSend(c) {
-    try { return !/(^|\.)ntfy\.sh$/.test(new URL(base(c.server)).hostname); } catch (e) { return true; }
-  }
+  // ------------------------------------------------------------------ co dekoder wie o telefonie i telefon o dekoderze
   /** Zwykły alfabet base64: w „_” i „-” Telegram i WhatsApp widzą formatowanie. Dekoder czyta oba. */
   async function pairCode(keyB64, obj) {
     return (await encrypt(keyB64, obj)).replace(/-/g, "+").replace(/_/g, "/");
@@ -207,11 +220,12 @@ var STQC = (function () {
     c.heardAt = srv;
     ["ver", "vapid", "unit"].forEach(function (k) { if (o[k]) c[k] = String(o[k]); });
     if (o.bot !== undefined) c.bot = String(o.bot).replace(/\W/g, "");
+    if (o.t !== "st") c.mbox = o.mb || "";             // stan („st”) go nie podaje
     c.w = Array.isArray(o.w) ? o.w : null;
     if (c.w && c.pushMark && c.w.indexOf(c.pushMark) >= 0 && !c.linkedAt) c.linkedAt = Date.now();
     return c;
   }
-  /** Adres powiadomień telefonu, który pojedzie w kodzie (fresh: subskrypcja założona przed chwilą). */
+  /** Adres powiadomień telefonu, jeszcze nieprzekazany dekoderowi (fresh: subskrypcja założona przed chwilą). */
   async function setSub(sub, fresh) {
     var ep = sub.endpoint, mark = (await sha256hex(ep)).slice(0, 12);
     return updateCfg(function (c) {
@@ -222,12 +236,21 @@ var STQC = (function () {
       return c;
     });
   }
-  /** Przyszło powiadomienie – dekoder ma adres tego telefonu. */
-  function gotPush(tag) {
+  /** Aplikacja sama wysłała dekoderowi adres powiadomień. */
+  function subSent() {
+    return updateCfg(function (c) {
+      c.pushSentAt = Date.now();
+      if (c.w && c.w.indexOf(c.pushMark) < 0) c.w.push(c.pushMark);
+      return c;
+    });
+  }
+  /** Przyszło powiadomienie d – dekoder ma adres tego telefonu. Alarm niesie też adres serwera odpowiedzi. */
+  function gotPush(d) {
     return updateCfg(function (c) {
       c.pushOkAt = Date.now();
       c.linkedAt = c.linkedAt || c.pushOkAt;
-      if (/-ok$/.test(tag)) c.recode = false;          // potwierdzenie nowego kodu
+      if (d.mb) c.mbox = d.mb;
+      if (/-ok$/.test(d.tag)) c.recode = false;        // potwierdzenie nowego kodu
       return c;
     });
   }
@@ -237,9 +260,10 @@ var STQC = (function () {
     if (!c.w) return !!(c.pushSentAt || c.pushOkAt);
     return c.w.indexOf(c.pushMark) >= 0 || (c.pushOkAt || 0) > c.heardAt * 1000;
   }
-  /** Czy pokazać kod: dekoder nie zna adresu telefonu, telefon bez powiadomień nie jest połączony albo zmieniono dane. */
+  /** Czy dekoder czegoś o telefonie nie wie: nie ma jego adresu, telefon bez powiadomień nie jest połączony albo zmieniono
+   *  dane. Aplikacja, która nie może tego wysłać, pokazuje wtedy kod. */
   function needCode(c, sub) {
-    return !canSend(c) && !!c.w && (!!c.recode || (sub ? !known(c, sub) : !c.linkedAt));
+    return !!c.w && (!!c.recode || (sub ? !known(c, sub) : !c.linkedAt));
   }
 
   function label(my) {
@@ -251,8 +275,8 @@ var STQC = (function () {
   function stateLabel(my) {
     var st = my && my.state;
     if (st === "sent") return "wysłano";
-    if (st === "failed") return "BŁĄD wysyłania – sprawdź internet";
-    if (st === "retry") return "brak sieci – ponawiam…";
+    if (st === "failed") return "nie wysłano z aplikacji";
+    if (st === "retry") return "jeszcze nie wysłano – próbuję dalej…";
     return "wysyłanie…";
   }
 
@@ -263,7 +287,7 @@ var STQC = (function () {
     kvGet: kvGet, kvUpdate: kvUpdate,
     alarms: alarms, addAlarm: addAlarm, alarmUpdate: alarmUpdate, putField: putField, setMy: setMy,
     setMyState: setMyState, clearAlarms: clearAlarms, message: message, publish: publish, label: label,
-    stateLabel: stateLabel, canSend: canSend, pairCode: pairCode, heard: heard, setSub: setSub, gotPush: gotPush,
-    known: known, needCode: needCode
+    stateLabel: stateLabel, canSend: canSend, pairCode: pairCode, heard: heard, setSub: setSub, subSent: subSent,
+    gotPush: gotPush, known: known, needCode: needCode
   };
 })();

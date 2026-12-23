@@ -48,7 +48,7 @@ function tell(msg) {
 }
 
 /* Alarm z powiadomienia: zapis w historii (aplikacja pokaże go od razu po otwarciu) i potwierdzenie
- * dostarczenia do dekodera – druh widnieje jako „odebrał alarm”, zanim jeszcze otworzy aplikację (nie przez ntfy.sh). */
+ * dostarczenia do dekodera – druh widnieje jako „odebrał alarm”, zanim jeszcze otworzy aplikację. */
 async function storeAlarm(a) {
   a.recv = Date.now();
   a.push = true;
@@ -80,16 +80,16 @@ self.addEventListener("push", function (e) {
     opts.requireInteraction = false;
     opts.vibrate = [250, 120, 250];
   }
-  // Android/komputer: odpowiedź prosto z powiadomienia, jeśli serwer ją przyjmie (iPhone przycisków nie ma)
-  var jobs = [!(alarm && maxActions >= 2 && d.id) ? show() : STQC.getCfg().then(function (c) {
+  var cfg = STQC.gotPush(d);
+  // Android/komputer: odpowiedź prosto z powiadomienia, jeśli jest ją przez co wysłać (iPhone przycisków nie ma)
+  var jobs = [cfg, !(alarm && maxActions >= 2 && d.id) ? show() : cfg.then(function (c) {
     if (STQC.canSend(c)) opts.actions = [{ action: "go", title: "✅ Jadę" }, { action: "no", title: "❌ Nie jadę" }];
   }).catch(function () {}).then(show)];
-  if (alarm && d.a && d.a.id) jobs.push(storeAlarm(d.a));
+  if (alarm && d.a && d.a.id) jobs.push(cfg.then(function () { return storeAlarm(d.a); }));
   if (d.t === "inc" && d.a && d.a.id) {
     jobs.push(STQC.alarmUpdate(d.a.id, function (x) { if (!x.inc || (x.inc.upd || 0) <= (d.a.upd || 0)) x.inc = d.a; }));
   }
   if (alarm && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(1));
-  jobs.push(STQC.gotPush(d.tag));
   e.waitUntil(Promise.all(jobs.map(function (p) { return Promise.resolve(p).catch(function () {}); }))
     .then(function () { return tell({ type: "push", t: d.t || "", id: d.id || "", tag: d.tag || "" }); }));
 });
@@ -129,7 +129,7 @@ async function answerFromNotification(id, s) {
   } catch (err) {
     await STQC.setMyState(id, "retry"); // aplikacja ponowi po otwarciu
     await self.registration.showNotification("⚠ Nie wysłano odpowiedzi", { tag: "sent-" + id, data: { id: id },
-      body: "Brak internetu – otwórz aplikację, odpowiedź zostanie wysłana ponownie.", icon: "icons/icon-192.png" });
+      body: "Otwórz aplikację – spróbuje jeszcze raz i podpowie, gdzie się zgłosić.", icon: "icons/icon-192.png" });
   }
   if (self.navigator.clearAppBadge) self.navigator.clearAppBadge().catch(function () {});
   await tell({ type: "my", id: id });

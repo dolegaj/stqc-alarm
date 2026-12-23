@@ -1,6 +1,6 @@
-/* Kod dla dekodera – karty „połącz telefon” wspólne dla STQC Alarm i STQC Admin. Przez ntfy.sh strona nie może nic
- * wysłać (common.js, canSend), więc kto i pod jaki adres ma dostawać powiadomienia, przenosi człowiek: wysyła kod
- * botowi na Telegramie albo wkleja go w programie dekodera. Kod jest zaszyfrowany kluczem z kodu dekodera. */
+/* Kod dla dekodera – karty „połącz telefon” wspólne dla STQC Alarm i STQC Admin. Gdy aplikacja nie może sama napisać do
+ * dekodera (common.js, canSend), kto i pod jaki adres ma dostawać powiadomienia, przenosi człowiek: wysyła kod botowi na
+ * Telegramie albo wkleja go w programie dekodera. Kod jest zaszyfrowany kluczem z kodu dekodera. */
 "use strict";
 var PhoneCode = (function () {
   var WAIT_MS = 25000;                      // tyle czekamy na pierwszy sygnał, zanim podpowiemy, co sprawdzić
@@ -46,8 +46,8 @@ var PhoneCode = (function () {
       '<div class="row" style="margin-top:10px"><button class="btn sec" data-act="pairCopy">📋 Kopiuj kod</button>' +
       (navigator.share ? '<button class="btn sec" data-act="pairShare">📤 Udostępnij</button>' : "") + "</div>" +
       '<textarea class="pcode" readonly rows="3" aria-label="Kod dla dekodera">' + o.code + "</textarea>" +
-      '<p class="hint">Gdy dekoder przyjmie kod, ten ekran zmieni się sam. Kod jest potrzebny, bo serwer ntfy.sh od ' +
-      "17 grudnia 2026 nie przyjmuje wiadomości z aplikacji takich jak ta. Jest zaszyfrowany – odczyta go tylko Twój dekoder.</p>" +
+      '<p class="hint">Gdy dekoder przyjmie kod, ten ekran zmieni się sam. Kod jest potrzebny, bo aplikacja ' +
+      "nie może teraz sama napisać do dekodera. Jest zaszyfrowany – odczyta go tylko Twój dekoder.</p>" +
       (o.later ? '<button class="btn ghost" data-act="pairLater">Nie teraz</button>' : "") + "</div>";
   }
 

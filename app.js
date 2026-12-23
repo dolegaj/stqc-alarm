@@ -1,7 +1,7 @@
 /* STQC Alarm (web) – aplikacja dla iPhone'a (i każdej przeglądarki): ten sam kod drużyny, protokół i szyfrowanie
  * co aplikacja na Androida, więc wszyscy są w jednej zbiórce i widzą tę samą listę „kto jedzie”.
- * Przez ntfy.sh aplikacja tylko odbiera (STQC.canSend): telefon łączy się kodem (phonecode.js), a na alarm odpowiada
- * się na Telegramie albo telefonicznie. Własny serwer ntfy – pełna obsługa stąd. */
+ * Do dekodera pisze przez serwer odpowiedzi albo własny serwer ntfy (STQC.canSend). Gdy nie ma jak (quiet), telefon
+ * łączy się kodem (phonecode.js), a na alarm odpowiada się na Telegramie albo telefonicznie. */
 "use strict";
 (function () {
   // ================================================================== środowisko
@@ -37,7 +37,7 @@
   var view = "";
   var hashCode = "";
   var st = { connected: false, lastAct: 0, lastError: "", es: null, gen: 0, backoff: 2000, timer: 0, lastHello: 0,
-    waitingWelcome: 0 };
+    waitingWelcome: false, welcomeTimer: 0, mute: false };
   var seen = {}, seenQ = [];
   var queue = Promise.resolve();
   var shown = null, changing = false, ringing = null, ringTimer = 0;
@@ -62,6 +62,17 @@
     return d === 1 ? "wczoraj" : d + " dni temu";
   }
   function canSend() { return STQC.canSend(cfg); }
+  /** Aplikacja nie ma teraz jak napisać do dekodera: nie ma przez co albo ostatnia próba się nie udała. */
+  function quiet() { return !canSend() || st.mute; }
+  function mute(on) {
+    if (st.mute === on) return;
+    st.mute = on;
+    renderAll();
+  }
+  function send(t, extra, ms) {
+    return STQC.publish(cfg, STQC.message(cfg, t, extra), ms)
+      .then(function () { mute(false); }, function (e) { mute(true); throw e; });
+  }
   function alarmTs(a) { return a.ts ? a.ts * 1000 : (a.recv || Date.now()); }
   /** Zbiórka zamknięta: informacja z dekodera albo minął jej czas (np. telefon był wtedy offline). */
   function isClosed(a) {
@@ -200,7 +211,6 @@
         "<li><div>Przewiń listę i wybierz <b>„Do ekranu początkowego”</b> <span class=\"ico\">" + ADD_ICO + "</span>.</div></li>" +
         "<li><div>Stuknij <b>Dodaj</b>, a potem uruchom <b>STQC Alarm</b> z ekranu początkowego.</div></li>" +
         "<li><div>W aplikacji wpisz <b>kod drużyny</b> i imię, a potem stuknij <b>Włącz powiadomienia</b>.</div></li>" +
-        (canSend() ? "" : "<li><div>Aplikacja pokaże <b>kod z iPhone'a</b> – przekaż go do dekodera, tak jak podpowie.</div></li>") +
         "</ol>" + '<p class="hint">Musi to być <b>Safari</b>. Jeśli strona otworzyła się w Telegramie lub Messengerze, ' +
         "stuknij ⋯ albo ikonę kompasu → <b>„Otwórz w Safari”</b>.</p>" + codeBox() + "</div>" +
         (IOS_NOT_SAFARI ? '<div class="note">⚠ Ta strona jest otwarta poza Safari. Otwórz ją w <b>Safari</b> ' +
@@ -281,17 +291,17 @@
         return Object.assign(c, { code: norm, server: server, key: d.key, alarmTopic: d.alarmTopic, respTopic: d.respTopic,
           name: name, roles: roles, pairedAt: Date.now(), linkedAt: 0, unit: "", beaconAt: 0, lastId: "", vapid: "",
           pushOkAt: 0, pushSentAt: 0, pushEndpoint: "", pushVapid: "", pushMark: "", openAlarm: "",
-          ver: "", bot: "", w: null, heardAt: 0, recode: false });
+          ver: "", bot: "", w: null, heardAt: 0, recode: false, mbox: "" });
       });
       await STQC.clearAlarms();
       alarms = [];
       hashCode = "";
       history.replaceState(null, "", location.pathname);
-      st.waitingWelcome = canSend() ? Date.now() : 0;
+      clearTimeout(st.welcomeTimer);
+      Object.assign(st, { waitingWelcome: true, welcomeTimer: 0, mute: false, lastHello: 0 });
       showHome();
       connect("pair");
       syncPush();
-      if (canSend()) setTimeout(welcomeTimeout, 30000);
     } catch (e) {
       btn.disabled = false;
       stEl.style.color = "var(--red2)";
@@ -300,12 +310,13 @@
   }
 
   function welcomeTimeout() {
+    st.welcomeTimer = 0;
     if (!st.waitingWelcome || !STQC.paired(cfg)) return;
-    st.waitingWelcome = 0;
+    st.waitingWelcome = false;
     renderAll();
-    dialog("Dekoder nie odpowiedział", "<p>Telefon nasłuchuje, ale dekoder nie potwierdził połączenia.</p>" +
-      "<p>• sprawdź, czy kod drużyny jest poprawny,<br>• sprawdź, czy program STQC Decoder działa i ma włączone " +
-      "„Alarmy na telefony”.</p><p>Gdy dekoder ruszy, połączenie potwierdzi się samo.</p>");
+    dialog("Dekoder nie odpowiedział", "<p>Telefon nasłuchuje, ale dekoder nie potwierdził połączenia.</p><p>" +
+      (cfg.beaconAt ? "" : "• sprawdź, czy kod drużyny jest poprawny,<br>") + "• sprawdź, czy program STQC Decoder działa " +
+      "i ma włączone „Alarmy na telefony”.</p><p>Gdy dekoder ruszy, połączenie potwierdzi się samo.</p>");
   }
 
   // ================================================================== panel
@@ -339,13 +350,12 @@
     renderAlarm();
   }
 
-  /** Subskrypcja powiadomień tej aplikacji, o ile telefon na nie pozwala. */
-  function activeSub() { return PUSH_OK && Notification.permission === "granted" ? pushState.sub : null; }
-  function pushEnabled() {
-    var sub = activeSub();
-    if (!sub || (cfg.vapid && cfg.pushVapid && cfg.pushVapid !== cfg.vapid)) return false;
-    return canSend() ? !!cfg.pushSentAt : STQC.known(cfg, sub);
+  /** Subskrypcja powiadomień tej aplikacji, o ile telefon na nie pozwala i jest założona na klucz tego dekodera. */
+  function activeSub() {
+    return PUSH_OK && Notification.permission === "granted" && (!cfg.vapid || !cfg.pushVapid || cfg.pushVapid === cfg.vapid) ?
+      pushState.sub : null;
   }
+  function pushEnabled() { return STQC.known(cfg, activeSub()); }
   function askCard(title) {
     return '<div class="card bad"><h2>🔔 ' + title + '</h2>' +
       '<p class="muted">Bez tego alarm nie dotrze, gdy aplikacja jest zamknięta.</p>' +
@@ -374,15 +384,15 @@
     if (PUSH_OK && !pushState.checked) return "";
     if (ask && !cfg.linkedAt) return askCard("Krok 1 z 2: powiadomienia o alarmach");
     if (STQC.needCode(cfg, sub)) return codeCard(sub);
-    if (!cfg.w && !(sub ? STQC.known(cfg, sub) : cfg.linkedAt)) return PhoneCode.oldDecoder(esc(cfg.ver));
+    if (!canSend() && !cfg.w && !(sub ? STQC.known(cfg, sub) : cfg.linkedAt)) return PhoneCode.oldDecoder(esc(cfg.ver));
     return ask ? askCard("Włącz powiadomienia o alarmach") : "";
   }
 
   function renderPushBanner() {
     var el = $("#hPush");
     if (!el) return;
-    var ask = PUSH_OK && pushState.checked && Notification.permission !== "denied" && !(canSend() ? pushEnabled() : activeSub());
-    var html = !canSend() ? linkHtml(ask) : ask ? askCard("Włącz powiadomienia o alarmach") : "";
+    var ask = PUSH_OK && pushState.checked && Notification.permission !== "denied" && !activeSub();
+    var html = quiet() ? linkHtml(ask) : ask ? askCard("Włącz powiadomienia o alarmach") : "";
     if (!PUSH_OK && IOS && !STANDALONE) {
       html += '<div class="card bad"><h2>📲 Zainstaluj na ekranie początkowym</h2>' +
         '<p class="muted">W przeglądarce iPhone nie pokaże powiadomienia o alarmie. Dodaj aplikację do ekranu ' +
@@ -397,7 +407,7 @@
     if (!el) return;
     var ok = st.connected, line, warn = false;
     if (!canSend() && !cfg.beaconAt) line = "Czekam na sygnał z dekodera…";
-    else if (st.waitingWelcome) line = "Czekam na potwierdzenie z dekodera… (do 30 s)";
+    else if (st.waitingWelcome && !quiet()) line = "Czekam na potwierdzenie z dekodera… (do 30 s)";
     else if (!cfg.linkedAt && !cfg.beaconAt) line = "Dekoder jeszcze nie potwierdził połączenia – sprawdź kod drużyny i czy dekoder działa.";
     else if (!cfg.beaconAt) line = "Połączono z dekoderem";
     else if (Date.now() - cfg.beaconAt > 7 * 3600e3) {
@@ -452,18 +462,18 @@
         cfg.pushOkAt ? "Ostatnie potwierdzenie " + ago(cfg.pushOkAt) + ". Test: stuknij i zablokuj telefon." :
           "Czekam na powiadomienie testowe z dekodera…",
         '<button class="btn sm ' + (cfg.pushOkAt ? "sec" : "") + '" data-act="pushtest">Testuj</button>'));
-    } else if (!canSend() && activeSub()) {
-      rows.push(check(false, "Powiadomienia o alarmach", "Dekoder nie ma jeszcze adresu tego telefonu – patrz wyżej"));
+    } else if (activeSub()) {
+      rows.push(check(false, "Powiadomienia o alarmach", "Dekoder nie ma jeszcze adresu tego telefonu – " +
+        (quiet() && cfg.w ? "patrz wyżej" : "wysyłam go…")));
     } else {
       rows.push(check(false, "Powiadomienia o alarmach", cfg.vapid ? "Wyłączone" : "Czekam na klucz z dekodera…",
         '<button class="btn sm" data-act="push"' + (cfg.vapid && !pushState.busy ? "" : " disabled") + ">Włącz</button>"));
     }
     rows.push(check(!!cfg.linkedAt, "Połączenie z dekoderem", cfg.linkedAt ? "Potwierdzone " + ago(cfg.linkedAt) :
       cfg.beaconAt ? "Dekoder działa, ale ten telefon nie jest jeszcze połączony" : "Dekoder jeszcze nie odpowiedział"));
-    if (!canSend()) {
+    if (quiet()) {
       rows.push(check(null, "Odpowiedzi JADĘ / NIE JADĘ", (cfg.bot ? "Na Telegramie – przyciskami pod alarmem na grupie drużyny." :
-        "Telefonicznie albo na grupie drużyny.") + " Z tej aplikacji nie wyjdą: serwer ntfy.sh nie przyjmuje wiadomości " +
-        "ze stron internetowych. Listę, kto jedzie, widać tu na żywo."));
+        "Telefonicznie albo na grupie drużyny.") + " Z tej aplikacji teraz nie wyjdą. Listę, kto jedzie, widać tu na żywo."));
     }
     if (IOS) {
       rows.push(check(null, "Tryb skupienia i wyciszenie", "Dodaj STQC Alarm do dozwolonych aplikacji: Ustawienia → Skupienie → " +
@@ -611,17 +621,21 @@
       '<div class="a-meta" id="aMeta">godz. ' + hhmm(ts) + " · " + ago(ts) + "</div>" +
       (a.status === "uncertain" ? '<div class="a-warn">⚠ Niepewny odbiór sygnału – sprawdź na grupie, która jednostka</div>' : "") +
       (closed ? '<div class="a-warn">Zbiórka została zakończona.</div>' : ""));
-    var ans = "";
-    if (!canSend() && !(my && my.state === "sent")) {
-      if (!closed) ans = noAnswerHtml();
-    } else if (!closed && (!answered || changing)) {
+    var ans = "", unsent = answered && (my.state === "retry" || my.state === "failed");
+    if (canSend() && !closed && (!answered || changing)) {
       ans = '<div class="a-q">Zgłoś gotowość:</div><div class="stack">' +
         '<button class="btn go" data-act="answer" data-s="go">✅&nbsp; JADĘ</button><div class="row">' +
         eta.map(function (m) { return '<button class="btn eta" data-act="answer" data-s="eta" data-e="' + m + '">⏱ ' + m + " MIN</button>"; }).join("") +
         '</div><button class="btn no" data-act="answer" data-s="no">❌&nbsp; NIE JADĘ</button></div>';
-    } else if (answered) {
-      ans = '<div class="mine ' + esc(my.s) + '">' + esc(STQC.label(my)) + "<small>" + esc(STQC.stateLabel(my)) + "</small></div>" +
-        (closed || !canSend() ? "" : '<button class="btn sec" data-act="change" style="margin-top:8px;min-height:46px">Zmień odpowiedź</button>');
+    } else {
+      if (answered) {
+        ans = '<div class="mine ' + esc(my.s) + '">' + esc(STQC.label(my)) + "<small>" +
+          esc(STQC.stateLabel(unsent && !canSend() ? { state: "failed" } : my)) + "</small></div>";
+      }
+      if (!closed && (unsent || !answered)) ans += noAnswerHtml(unsent);
+      if (!closed && answered && canSend()) {
+        ans += '<button class="btn sec" data-act="change" style="margin-top:8px;min-height:46px">Zmień odpowiedź</button>';
+      }
     }
     setHTML(alarmEl.aAns, ans);
     setHTML(alarmEl.aSil, isRinging ? '<button class="btn sec" data-act="silence" style="margin-top:14px;background:#ffffff40">' +
@@ -632,11 +646,11 @@
     setHTML(alarmEl.aTx, a.tx ? '<div class="tx">📝 Korespondencja (transkrypcja AI – może zawierać błędy):\n' + esc(a.tx) + "</div>" : "");
   }
 
-  /** Zamiast przycisków, które nic by nie wysłały: gdzie się zgłosić. */
-  function noAnswerHtml() {
+  /** Odpowiedź z aplikacji nie wyjdzie (tried: albo na razie nie wychodzi) – gdzie się zgłosić. */
+  function noAnswerHtml(tried) {
     return '<div class="a-q">' + (cfg.bot ? "Zgłoś się na Telegramie" : "Zgłoś się telefonicznie albo na grupie") + "</div>" +
       '<div class="a-text">' + (cfg.bot ? "Przyciski JADĘ i NIE JADĘ są pod alarmem na grupie drużyny. " : "") +
-      "Z tej aplikacji odpowiedź nie wyjdzie – serwer ntfy.sh nie przyjmuje wiadomości ze stron internetowych.</div>" +
+      (tried ? "Z tej aplikacji odpowiedź jeszcze nie wyszła." : "Z tej aplikacji odpowiedź teraz nie wyjdzie.") + "</div>" +
       (cfg.bot ? '<a class="btn go" href="tg://" data-act="silence" style="margin-top:14px">✈️&nbsp; Otwórz Telegram</a>' : "");
   }
 
@@ -687,10 +701,10 @@
     var token = {};
     sending[id] = token;
     var delay = 1000;
-    for (var i = 0; i < 9; i++) {
+    for (var i = 0; i < 9 && canSend(); i++) {
       if (sending[id] !== token) return; // nowsza odpowiedź zastąpiła tę
       try {
-        await STQC.publish(cfg, STQC.message(cfg, "resp", { id: id, s: s, e: e || 0, ts: Math.floor(Date.now() / 1000) }));
+        await send("resp", { id: id, s: s, e: e || 0, ts: Math.floor(Date.now() / 1000) }, 6000);
         if (sending[id] !== token) return;
         delete sending[id];
         await STQC.setMyState(id, "sent");
@@ -729,7 +743,7 @@
 
   function sendAck(id) {
     if (String(id).indexOf("local.") === 0 || !canSend()) return;
-    STQC.publish(cfg, STQC.message(cfg, "ack", { id: id }))
+    send("ack", { id: id })
       .then(function () { return STQC.putField(id, "acked", true); })
       .catch(function () { /* niekrytyczne */ });
   }
@@ -875,6 +889,7 @@
       setConnected(true);
       setTimeout(function () { if (gen === st.gen) catchUp(since); }, 3000);
       helloUntilLinked(true);
+      resendPending();
     });
     es.addEventListener("keepalive", function () {
       if (gen !== st.gen) return;
@@ -962,39 +977,42 @@
       await reload();
       renderAll();
     } else if (t === "beacon" || (t === "welcome" && o.m === cfg.member)) {
-      var first = !cfg.linkedAt || cfg.recode, key = cfg.vapid;
+      var linked = cfg.linkedAt, recode = cfg.recode, key = cfg.vapid, could = canSend();
       cfg = await STQC.updateCfg(function (c) {
         STQC.heard(c, o, srv);
         c.beaconAt = Math.max(c.beaconAt || 0, srv * 1000);
         if (t === "welcome") Object.assign(c, { linkedAt: Date.now(), recode: false });
         return c;
       });
+      var opened = canSend() && !could;                   // jest już przez co pisać
+      if (opened) {
+        st.lastHello = 0;
+        resendPending();
+      }
       if (t === "welcome") {
-        if (first) toast("✅ Połączono z dekoderem: " + (o.unit || ""));
-        st.waitingWelcome = 0;
-      } else helloUntilLinked(false);
+        st.waitingWelcome = false;
+        if (!linked) toast("✅ Połączono z dekoderem: " + (o.unit || ""));
+        else if (recode) toast("✅ Dekoder ma nowe dane");
+      } else helloUntilLinked(opened);
       renderAll();
-      if (t === "welcome" && o.push === false && canSend() && activeSub()) {
-        sendSub(pushState.sub, false).catch(function () {}); // dekoder nie ma subskrypcji (np. nowa baza) – wyślij ponownie
-      } else if (t === "welcome" || cfg.vapid !== key) syncPush();
+      if (t === "welcome" || cfg.vapid !== key || opened) syncPush(o.push === false);
     }
   }
 
-  function hello() {
-    STQC.patchCfg({ helloAt: Date.now() }).then(function (c) { cfg = c; }).catch(function () {});
-    return STQC.publish(cfg, STQC.message(cfg, "hello", { dev: deviceName() }))
-      .catch(function (e) { st.lastError = "Wysyłanie do dekodera: " + (e && e.message || e); renderStatus(); });
+  async function hello() {
+    st.lastHello = Date.now();
+    await send("hello", { dev: deviceName() });
+    if (st.waitingWelcome && !st.welcomeTimer) st.welcomeTimer = setTimeout(welcomeTimeout, 30000);
+    cfg = await STQC.patchCfg({ helloAt: Date.now() });
   }
-  /** „hello” do dekodera, dopóki nie potwierdzi parowania – po połączeniu, potem co 2 min. */
+  /** „hello” do dekodera, dopóki czegoś o telefonie nie wie – po połączeniu, potem co 2 min. Połączony telefon odzywa
+   *  się co kilka godzin: dekoder potwierdza wtedy, że ma adres jego powiadomień. */
   function helloUntilLinked(justConnected) {
-    var now = Date.now();
     if (!canSend()) return;                               // telefon przedstawi się kodem
-    if (!cfg.linkedAt && now - st.lastHello > (justConnected ? 5000 : 120000)) {
-      st.lastHello = now;
-      hello();
-    } else if (justConnected && cfg.linkedAt && now - (cfg.helloAt || 0) > 6 * 3600e3 && now - st.lastHello > 60000) {
-      st.lastHello = now; // co kilka godzin: dekoder potwierdzi, że ma subskrypcję powiadomień tego telefonu
-      hello();
+    var now = Date.now(), gap = now - st.lastHello, sub = activeSub();
+    var owes = !cfg.linkedAt || cfg.recode || st.mute || (sub && !STQC.known(cfg, sub));
+    if (owes ? gap > (justConnected ? 5000 : 120000) : justConnected && gap > 60000 && now - (cfg.helloAt || 0) > 6 * 3600e3) {
+      hello().catch(function () {});
     }
   }
 
@@ -1078,8 +1096,8 @@
       }
       try {
         await subscribePush(true);
-      } catch (e) {
-        toast("Nie udało się włączyć powiadomień: " + (e && e.message || e), true);
+      } catch (e) {                                       // jest zgoda i adres, a nie wyszedł do dekodera – pokaże się kod
+        if (!activeSub()) toast("Nie udało się włączyć powiadomień: " + (e && e.message || e), true);
       }
       pushState.busy = false;
       renderAll();
@@ -1098,21 +1116,21 @@
     await sendSub(sub, confirm);
   }
   async function keepSub(sub, fresh) {
-    if (sub && !canSend()) cfg = await STQC.setSub(sub, fresh);
+    if (sub) cfg = await STQC.setSub(sub, fresh);
     pushState.sub = sub;
     pushState.checked = true;
   }
   async function sendSub(sub, confirm) {
     if (!canSend()) return;                               // adres pojedzie w kodzie
     var j = sub.toJSON();
-    await STQC.publish(cfg, STQC.message(cfg, "push", { sub: { endpoint: j.endpoint, keys: j.keys }, confirm: !!confirm,
-      dev: deviceName() }));
-    cfg = await STQC.patchCfg({ pushSentAt: Date.now(), pushEndpoint: j.endpoint, pushVapid: cfg.vapid });
+    await send("push", { sub: { endpoint: j.endpoint, keys: j.keys }, confirm: !!confirm, dev: deviceName() });
+    cfg = await STQC.subSent();
     if (confirm) toast("🔔 Włączone – za chwilę przyjdzie potwierdzenie z dekodera");
     renderAll();
   }
-  /** Przy starcie i powrocie do aplikacji: stan subskrypcji i odnowienie jej u dekodera (bez pytania użytkownika). */
-  async function syncPush() {
+  /** Przy starcie i powrocie do aplikacji: stan subskrypcji i odnowienie jej u dekodera (bez pytania użytkownika).
+   *  lost – dekoder mówi, że jej nie ma (np. nowa baza). */
+  async function syncPush(lost) {
     if (!PUSH_OK || !STQC.paired(cfg) || pushState.busy) return;
     var reg = await swReg();
     if (!reg) { pushState.checked = true; renderAll(); return; }
@@ -1124,7 +1142,7 @@
         var confirm = !cfg.pushOkAt; // jeszcze nie przyszło żadne powiadomienie – niech dekoder wyśle potwierdzenie
         if (!sub || (cfg.pushVapid && cfg.pushVapid !== cfg.vapid) || !sameKey(sub.options && sub.options.applicationServerKey, cfg.vapid)) {
           await subscribePush(confirm);
-        } else if (cfg.pushEndpoint !== sub.endpoint || Date.now() - (cfg.pushSentAt || 0) > 24 * 3600e3) {
+        } else if (lost || !STQC.known(cfg, sub) || Date.now() - (cfg.pushSentAt || 0) > 24 * 3600e3) {
           await sendSub(sub, confirm);
         }
       }
@@ -1132,7 +1150,7 @@
     renderAll();
   }
   function testPush() {
-    STQC.publish(cfg, STQC.message(cfg, "pushtest", { d: 10 }))
+    send("pushtest", { d: 10 })
       .then(function () { toast("Za 10 s przyjdzie powiadomienie testowe – możesz zablokować telefon 🔒"); })
       .catch(function (e) { toast("Nie wysłano: " + (e && e.message || e), true); });
   }
@@ -1151,10 +1169,15 @@
   async function saveMe() {
     var name = $("#sName").value.trim().replace(/\s+/g, " ").slice(0, 60);
     if (name.length < 2) { toast("Wpisz imię i nazwisko", true); return; }
-    cfg = await STQC.patchCfg({ name: name, roles: checkedRoles("sRoles"), recode: !canSend() && !!cfg.linkedAt });
-    if (canSend()) hello().then(function () { toast("Zapisano i wysłano do dekodera"); });
+    cfg = await STQC.patchCfg({ name: name, roles: checkedRoles("sRoles"), recode: !!cfg.linkedAt });
     renderAll();
-    if (!canSend()) window.scrollTo(0, 0);                // karta z nowym kodem
+    try {
+      await hello();
+      toast("Zapisano i wysłano do dekodera");
+    } catch (e) {
+      if (canSend()) toast("Zapisano, ale nie wysłano do dekodera: " + (e && e.message || e), true);
+      window.scrollTo(0, 0);                              // karta z nowym kodem
+    }
   }
   async function unpair() {
     if (await dialog("Rozłączyć telefon?", "<p>Telefon przestanie odbierać alarmy jednostki.</p>" +
@@ -1162,7 +1185,7 @@
       [["Anuluj"], ["Rozłącz"]]) !== 1) return;
     silence();
     shown = null;
-    try { await STQC.publish(cfg, STQC.message(cfg, "bye"), 4000); } catch (e) { /* bez sieci */ }
+    try { await send("bye", null, 4000); } catch (e) { /* bez sieci */ }
     try {
       var reg = await swReg(), sub = reg && await reg.pushManager.getSubscription();
       if (sub) await sub.unsubscribe();

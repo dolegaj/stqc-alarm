@@ -1,8 +1,8 @@
 /* STQC Admin – panel administratora dekodera STQC na iPhone (aplikacja web z ekranu początkowego).
  * Kod administratora (osobny od kodu drużyny) -> własne tematy ntfy i klucz; ta sama kryptografia co aplikacja
  * drużyny (../common.js). Powiadomienia przychodzą Web Push prosto z dekodera, podgląd na żywo – przez ntfy.
- * Przez ntfy.sh aplikacja tylko odbiera (STQC.canSend): telefon łączy się kodem (../phonecode.js), stan dekoder wysyła
- * sam co status.beat minut, a ustawienia tego telefonu zmienia się w programie. Własny serwer ntfy – wszystko stąd. */
+ * Do dekodera pisze przez serwer odpowiedzi albo własny serwer ntfy (STQC.canSend). Gdy nie ma jak (quiet), telefon
+ * łączy się kodem (../phonecode.js), stan dekoder wysyła sam co status.beat minut, a ustawienia są w programie. */
 "use strict";
 (function () {
   // ================================================================== środowisko
@@ -15,7 +15,7 @@
   };
   var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var main = $("#main");
-  var APP = "admin-1.1.0";
+  var APP = "admin-1.2.0";
   var UA = navigator.userAgent;
   var IOS = /iPad|iPhone|iPod/.test(UA) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   var STANDALONE = (window.matchMedia && (matchMedia("(display-mode: standalone)").matches ||
@@ -40,7 +40,7 @@
   var cfg = {}, events = [], status = null;
   var view = "", filter = "all", hashCode = "", hashServer = "", openId = "";
   var st = { connected: false, lastAct: 0, lastError: "", es: null, gen: 0, backoff: 2000, timer: 0,
-    lastHello: 0, lastAsk: 0, lastLive: 0, waitingWelcome: 0, openAt: 0 };
+    lastHello: 0, lastAsk: 0, lastLive: 0, waitingWelcome: 0, openAt: 0, mute: false };
   var seen = {}, seenQ = [];
   var queue = Promise.resolve();
   var pushState = { checked: false, sub: null, busy: false };
@@ -58,12 +58,22 @@
   function prefs() { return Object.assign({}, DEFAULT_PREFS, cfg.prefs || {}); }
   function maxTs() { return events.reduce(function (m, e) { return Math.max(m, e.ts || 0); }, 0); }
   function msg(t, extra) { return Object.assign({ v: 1, t: t, dev: cfg.dev, n: cfg.name || "", app: APP }, extra || {}); }
-  function send(t, extra) { return STQC.publish(cfg, msg(t, extra)); }
   function canSend() { return STQC.canSend(cfg); }
+  /** Aplikacja nie ma teraz jak napisać do dekodera: nie ma przez co albo ostatnia próba się nie udała. */
+  function quiet() { return !canSend() || st.mute; }
+  function mute(on) {
+    if (st.mute === on) return;
+    st.mute = on;
+    renderAll();
+  }
+  function send(t, extra, ms) {
+    return STQC.publish(cfg, msg(t, extra), ms)
+      .then(function () { mute(false); }, function (e) { mute(true); throw e; });
+  }
   /** Czy nowy stan powinien już być (gdy nie można o niego zapytać): przychodzi co status.beat minut; dekoder starszy
    *  niż 1.9.7 tego nie podaje – najrzadziej co 6 godzin. */
   function late() {
-    return !canSend() && !!status && Date.now() - (status.at || status.ts) * 1000 > (status.beat || 360) * 90e3 + 120e3;
+    return quiet() && !!status && Date.now() - (status.at || status.ts) * 1000 > (status.beat || 360) * 90e3 + 120e3;
   }
   function deviceName() {
     if (/iPad/.test(UA)) return "iPad";
@@ -197,8 +207,6 @@
       "<li><div>Wybierz <b>„Do ekranu początkowego”</b> <span class=\"ico\">" + ADD_ICO + "</span> i stuknij <b>Dodaj</b>.</div></li>" +
       "<li><div>Uruchom <b>STQC Admin</b> (niebieska ikona) z ekranu początkowego.</div></li>" +
       "<li><div>Wklej <b>kod administratora</b> i stuknij <b>Włącz powiadomienia</b>.</div></li>" +
-      (STQC.canSend({ server: hashServer || cfg.server }) ? "" :
-        "<li><div>Aplikacja pokaże <b>kod z iPhone'a</b> – przekaż go do programu dekodera.</div></li>") +
       "</ol>" + codeBox() +
       '<p class="hint">Najpierw skopiuj kod – aplikacja na ekranie początkowym ma osobną pamięć i poprosi o niego.</p></div>' +
       (IOS_NOT_SAFARI ? '<div class="note">⚠ Ta strona jest otwarta poza Safari. Otwórz ją w <b>Safari</b> ' +
@@ -234,7 +242,7 @@
   }
 
   var UNLINKED = { lastId: "", linkedAt: 0, vapid: "", pushSentAt: 0, pushOkAt: 0, pushEndpoint: "", pushVapid: "", pushMark: "",
-    ver: "", bot: "", w: null, heardAt: 0, recode: false, noPush: false };
+    ver: "", bot: "", w: null, heardAt: 0, recode: false, noPush: false, mbox: "" };
 
   async function pair() {
     var stEl = $("#pStatus"), btn = $("#pBtn");
@@ -256,8 +264,7 @@
       await reload();
       hashCode = "";
       history.replaceState(null, "", location.pathname);
-      st.waitingWelcome = Date.now();
-      st.lastHello = 0;
+      Object.assign(st, { waitingWelcome: Date.now(), mute: false, lastHello: 0, askedAt: 0 });
       showHome();
       connect("pair");
       syncPush();
@@ -310,7 +317,7 @@
 
   function renderWarn() {
     var html = "", now = Date.now();
-    if (!canSend()) {
+    if (quiet()) {
       if (late() && st.connected && now - st.openAt > 5000 && !STQC.needCode(cfg, activeSub())) {
         html = '<div class="note red">Od ' + esc(when(status.at || status.ts)) + " nie ma nowego stanu dekodera" +
           (status.beat ? ", a powinien przychodzić co " + esc(status.beat) + " min" : "") + ". Komputer wyłączony, brak internetu, " +
@@ -320,7 +327,7 @@
       html = '<div class="note red">Dekoder nie odpowiada. Sprawdź, czy program STQC Decoder działa i czy w ' +
         "<b>Drużyna → Panel administratora</b> jest włączony panel i ten sam kod.</div>";
     } else if (cfg.linkedAt && st.connected && st.askedAt && now - st.askedAt > 20000 &&
-        (!status || now - (status.ts || 0) * 1000 > 60000)) {
+        (!status || st.askedAt - (status.at || status.ts) * 1000 > 60000)) {    // ostatni stan jest sprzed pytania
       html = '<div class="note red">Dekoder nie odpowiada' + (status ? " – ostatni stan " + esc(ago(now / 1000 - status.ts)) : "") +
         ". Komputer wyłączony, brak internetu, program zamknięty albo w programie zmieniono kod administratora " +
         "(wtedy odłącz ten telefon i połącz nowym kodem).</div>";
@@ -332,13 +339,12 @@
     setHTML($("#hWarn"), html);
   }
 
-  /** Subskrypcja powiadomień tej aplikacji, o ile telefon na nie pozwala. */
-  function activeSub() { return PUSH_OK && Notification.permission === "granted" ? pushState.sub : null; }
-  function pushEnabled() {
-    var sub = activeSub();
-    if (!sub || (cfg.vapid && cfg.pushVapid && cfg.pushVapid !== cfg.vapid)) return false;
-    return canSend() ? !!cfg.pushSentAt : STQC.known(cfg, sub);
+  /** Subskrypcja powiadomień tej aplikacji, o ile telefon na nie pozwala i jest założona na klucz tego dekodera. */
+  function activeSub() {
+    return PUSH_OK && Notification.permission === "granted" && (!cfg.vapid || !cfg.pushVapid || cfg.pushVapid === cfg.vapid) ?
+      pushState.sub : null;
   }
+  function pushEnabled() { return STQC.known(cfg, activeSub()); }
   function askCard(title, sub, extra) {
     return '<div class="card bad"><h2>🔔 ' + title + '</h2><p class="muted">' + sub + "</p>" +
       '<button class="btn" data-act="push" style="margin-top:10px"' + (cfg.vapid && !pushState.busy ? "" : " disabled") + ">" +
@@ -371,13 +377,12 @@
         '<button class="btn ghost" data-act="noPush">Bez powiadomień – sam podgląd</button>');
     }
     if (STQC.needCode(cfg, sub)) return codeCard(sub);
-    if (!cfg.w && !(sub ? STQC.known(cfg, sub) : cfg.linkedAt)) return PhoneCode.oldDecoder(esc(cfg.ver));
+    if (!canSend() && !cfg.w && !(sub ? STQC.known(cfg, sub) : cfg.linkedAt)) return PhoneCode.oldDecoder(esc(cfg.ver));
     return ask ? askCard("Włącz powiadomienia", ASK_WHY) : "";
   }
   function renderPush() {
     var ask = PUSH_OK && pushState.checked && !activeSub() && Notification.permission !== "denied";
-    var html = canSend() ? (PUSH_OK && pushState.checked && !pushEnabled() && Notification.permission !== "denied" ?
-      askCard("Włącz powiadomienia", ASK_WHY) : "") : linkHtml(ask);
+    var html = quiet() ? linkHtml(ask) : ask ? askCard("Włącz powiadomienia", ASK_WHY) : "";
     if (PUSH_OK && Notification.permission === "denied") {
       html += '<div class="note">Powiadomienia są wyłączone w ustawieniach telefonu: <b>Ustawienia → Powiadomienia → ' +
         "STQC Admin</b>.</div>";
@@ -421,7 +426,7 @@
     var s = status, el = $("#hStatus");
     if (!el) return;
     if (!s) {
-      setHTML(el, paired(cfg) && (canSend() || cfg.linkedAt) ?
+      setHTML(el, paired(cfg) && (!quiet() || cfg.linkedAt) ?
         '<div class="card"><p class="muted">Czekam na stan dekodera…</p></div>' : "");
       return;
     }
@@ -433,7 +438,7 @@
           "</b><small>" + esc(p.msg) + " · od " + esc(when(p.since)) + "</small></div></div>";
       }).join("") + "</div>";
     }
-    var at = s.at || s.ts || 0, age = Date.now() / 1000 - at, fresh = canSend() ? age < 7200 : !late();
+    var at = s.at || s.ts || 0, age = Date.now() / 1000 - at, fresh = quiet() ? !late() : age < 7200;
     var src = s.src || {}, ph = s.ph || {}, ai = s.ai || {};
     var rows = "";
     rows += row("🖥", "Dekoder", "wersja " + esc(s.ver) + " · działa od " + esc(dur(s.up)) +
@@ -453,7 +458,7 @@
       !ai.on ? "wyłączone" : aiBad ? "nie działa" : "działa", !ai.on ? "off" : aiBad ? "bad" : "ok");
     if (s.q) rows += row("📨", "Serwer ntfy.sh – wiadomości dziś", esc(s.q.all) + " z ok. 250 na dobę · panel: " + esc(s.q.adm), "", "");
     html += '<div class="card">' + rows + '<div class="age">Stan z ' + esc(when(at)) + " (" + esc(ago(age)) + ")" +
-      (canSend() || late() || !s.beat ? "" : " · następny najpóźniej o " + esc(hhmm(at + s.beat * 60))) + "</div></div>";
+      (quiet() && !late() && s.beat ? " · następny najpóźniej o " + esc(hhmm(at + s.beat * 60)) : "") + "</div></div>";
     setHTML(el, html);
   }
 
@@ -606,12 +611,14 @@
     var al = $('input[name="pAl"]:checked');
     if (al) p.alarms = al.value;
     $$("input[data-pref]").forEach(function (i) { p[i.getAttribute("data-pref")] = i.checked; });
-    cfg = await STQC.patchCfg({ prefs: p });
     try {
       await send("prefs", { prefs: p });
+      cfg = await STQC.patchCfg({ prefs: p });
       toast("Zapisano – dekoder wie, o czym powiadamiać");
     } catch (e) {
-      toast("Nie wysłano do dekodera: " + (e && e.message || e), true);
+      toast("Nie zapisano – " + (e && e.message || e), true);
+      $("#hMore").__rev = "";                           // na ekranie zostaje to, co wie dekoder
+      renderMore();
     }
   }
 
@@ -718,21 +725,24 @@
   async function onMessage(o, srv) {
     var t = o.t;
     if (t === "beacon" || t === "st" || (t === "welcome" && o.dev === cfg.dev)) {
-      var first = !cfg.linkedAt || cfg.recode, key = cfg.vapid;
+      var linked = cfg.linkedAt, recode = cfg.recode, key = cfg.vapid, could = canSend();
       cfg = await STQC.updateCfg(function (c) {
         STQC.heard(c, o, srv);
         if (t === "welcome") Object.assign(c, { linkedAt: Date.now(), recode: false, prefs: o.prefs || c.prefs });
         return c;
       });
       if (t === "st") await setStatus(o, srv);
+      var opened = canSend() && !could;                 // jest już przez co pisać
       if (t === "welcome") {
-        if (first) toast("✅ Połączono z dekoderem" + (o.unit ? ": " + o.unit : ""));
         st.waitingWelcome = 0;
-      }
+        if (!linked) toast("✅ Połączono z dekoderem" + (o.unit ? ": " + o.unit : ""));
+        else if (recode) toast("✅ Dekoder ma nową nazwę telefonu");
+      } else if (opened) {
+        st.lastHello = 0;
+        greet(true);
+      } else if (owes()) greet(false);
       renderSoon();
-      if (t === "welcome" && o.push === false && canSend() && activeSub()) {
-        sendSub(pushState.sub, false).catch(function () {}); // dekoder nie ma subskrypcji – wyślij ponownie
-      } else if (t === "welcome" || cfg.vapid !== key) syncPush();
+      if (t === "welcome" || cfg.vapid !== key || opened) syncPush(o.push === false);
     } else if (t === "ev" && o.e) {
       if (o.st) await setStatus(o.st, srv);
       events = await ADM.addEvents([o.e]);
@@ -743,25 +753,29 @@
     }
   }
 
-  /** Po połączeniu: „hello” (parowanie / co kilka godzin) albo prośba o stan; potem „live” co 2,5 min. */
-  function greet(justConnected) {
-    var now = Date.now();
-    if (!canSend()) return;                             // dekoder sam mówi, co trzeba
-    if (!cfg.linkedAt || now - (cfg.helloAt || 0) > 6 * 3600e3) {
-      if (now - st.lastHello < (justConnected ? 4000 : 120000)) return;
-      st.lastHello = now;
-      STQC.patchCfg({ helloAt: now }).then(function (c) { cfg = c; }).catch(function () {});
-      send("hello", { since: maxTs(), prefs: cfg.prefs || undefined })
-        .catch(function (e) { st.lastError = "wysyłanie do dekodera: " + (e && e.message || e); renderConn(); });
-      st.lastAsk = st.lastLive = now;
-      if (cfg.linkedAt) st.askedAt = now;
-    } else if (now - st.lastAsk > 30000) {
-      ask();
-    }
+  /** Dekoder czegoś o telefonie nie wie albo ostatnia wiadomość do niego nie wyszła. */
+  function owes() {
+    var sub = activeSub();
+    return !cfg.linkedAt || cfg.recode || st.mute || (!!sub && !STQC.known(cfg, sub));
   }
-  function ask() {
-    st.lastAsk = st.lastLive = st.askedAt = Date.now();
-    send("st?", { since: maxTs() }).catch(function () {});
+  /** Po połączeniu: „hello” (parowanie, nowe dane, co kilka godzin) albo prośba o stan; potem „live” co 2,5 min. */
+  function greet(justConnected) {
+    if (!canSend()) return;                             // dekoder sam mówi, co trzeba
+    var now = Date.now();
+    if (owes() || now - (cfg.helloAt || 0) > 6 * 3600e3) {
+      if (now - st.lastHello > (justConnected ? 4000 : 120000)) hello().catch(function () {});
+    } else if (now - st.lastAsk > 30000) ask().catch(function () {});
+  }
+  async function hello() {
+    st.lastHello = st.lastAsk = st.lastLive = Date.now();
+    await send("hello", { since: maxTs(), prefs: cfg.prefs || undefined });
+    if (cfg.linkedAt) st.askedAt = Date.now();
+    cfg = await STQC.patchCfg({ helloAt: Date.now() });
+  }
+  async function ask() {
+    st.lastAsk = st.lastLive = Date.now();
+    await send("st?", { since: maxTs() });
+    st.askedAt = Date.now();
   }
 
   function tick() {
@@ -773,7 +787,7 @@
         st.lastLive = Date.now();
         send("live").catch(function () {}); // aplikacja otwarta – dekoder wysyła korespondencję na bieżąco
       }
-      if (st.connected && !cfg.linkedAt) greet(false);
+      if (st.connected && owes()) greet(false);
     }
     renderConn();
     renderWarn();
@@ -834,8 +848,8 @@
       }
       try {
         await subscribePush(true);
-      } catch (e) {
-        toast("Nie udało się włączyć powiadomień: " + (e && e.message || e), true);
+      } catch (e) {                                     // jest zgoda i adres, a nie wyszedł do dekodera – pokaże się kod
+        if (!activeSub()) toast("Nie udało się włączyć powiadomień: " + (e && e.message || e), true);
       }
       pushState.busy = false;
       renderAll();
@@ -854,7 +868,7 @@
     await sendSub(sub, confirm);
   }
   async function keepSub(sub, fresh) {
-    if (sub && !canSend()) cfg = await STQC.setSub(sub, fresh);
+    if (sub) cfg = await STQC.setSub(sub, fresh);
     pushState.sub = sub;
     pushState.checked = true;
   }
@@ -862,11 +876,12 @@
     if (!canSend()) return;                             // adres pojedzie w kodzie
     var j = sub.toJSON();
     await send("push", { sub: { endpoint: j.endpoint, keys: j.keys }, confirm: !!confirm });
-    cfg = await STQC.patchCfg({ pushSentAt: Date.now(), pushEndpoint: j.endpoint, pushVapid: cfg.vapid });
+    cfg = await STQC.subSent();
     if (confirm) toast("🔔 Włączone – za chwilę przyjdzie potwierdzenie z dekodera");
     renderAll();
   }
-  async function syncPush() {
+  /** lost – dekoder mówi, że nie ma adresu powiadomień tego telefonu. */
+  async function syncPush(lost) {
     if (!PUSH_OK || !paired(cfg) || pushState.busy) return;
     var reg = await swReg();
     if (!reg) { pushState.checked = true; renderAll(); return; }
@@ -878,7 +893,7 @@
         var confirm = !cfg.pushOkAt;
         if (!sub || (cfg.pushVapid && cfg.pushVapid !== cfg.vapid) || !sameKey(sub.options && sub.options.applicationServerKey, cfg.vapid)) {
           await subscribePush(confirm);
-        } else if (cfg.pushEndpoint !== sub.endpoint || Date.now() - (cfg.pushSentAt || 0) > 24 * 3600e3) {
+        } else if (lost || !STQC.known(cfg, sub) || Date.now() - (cfg.pushSentAt || 0) > 24 * 3600e3) {
           await sendSub(sub, confirm);
         }
       }
@@ -899,7 +914,7 @@
     dialog("Odłączyć ten telefon?", "<p>Przestaną przychodzić powiadomienia z dekodera. Możesz połączyć się ponownie " +
       "tym samym kodem.</p>" + (canSend() ? "" : "<p>Potem usuń go z listy w programie dekodera: <b>Drużyna → Panel administratora</b>.</p>"),
       [["Anuluj", null, "sec"], ["Odłącz", async function () {
-        try { await send("bye"); } catch (e) { /* dekoder i tak usunie nieaktualną subskrypcję */ }
+        try { await send("bye", null, 4000); } catch (e) { /* dekoder i tak usunie nieaktualną subskrypcję */ }
         try {
           var reg = await swReg();
           var sub = reg && await reg.pushManager.getSubscription();
@@ -950,7 +965,7 @@
       renderList();
     } else if (act === "refresh") {
       if (!st.connected || !canSend()) connect("manual");
-      else ask();
+      else ask().catch(function (err) { toast("Nie zapytano dekodera: " + (err && err.message || err), true); });
       toast(canSend() ? "Odświeżam stan dekodera…" : "Pobieram najnowsze wiadomości…");
     } else if (act === "testPush") {
       if (!pushEnabled()) { toast("Najpierw włącz powiadomienia", true); return; }
@@ -961,12 +976,14 @@
       if (n == null) return;
       n = n.trim().replace(/\s+/g, " ").slice(0, 40);
       if (!n) return;
-      STQC.patchCfg({ name: n, recode: !canSend() && !!cfg.linkedAt }).then(function (c) {
+      STQC.patchCfg({ name: n, recode: !!cfg.linkedAt }).then(function (c) {
         cfg = c;
         renderAll();
-        if (!canSend()) return window.scrollTo(0, 0);    // karta z nowym kodem
-        return send("hello", { since: maxTs() }).then(function () { toast("Zapisano"); });
-      }).catch(function () {});
+        return hello();
+      }).then(function () { toast("Zapisano"); }, function (err) {
+        if (canSend()) toast("Zapisano, ale nie wysłano do dekodera: " + (err && err.message || err), true);
+        window.scrollTo(0, 0);                          // karta z nowym kodem
+      });
     } else if (act === "clear") {
       ADM.clearEvents().then(function () { events = []; renderAll(); toast("Historia wyczyszczona"); });
     } else if (act === "unpair") unpair();

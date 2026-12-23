@@ -62,7 +62,7 @@ self.addEventListener("push", function (e) {
   var jobs = [self.registration.showNotification(d.title || "STQC Admin", opts)];
   if (ev) jobs.push(ADM.addEvents([ev]));
   if ((bad || alarm) && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(1));
-  jobs.push(STQC.gotPush(d.tag));
+  jobs.push(STQC.gotPush(d));
   e.waitUntil(Promise.all(jobs.map(function (p) { return Promise.resolve(p).catch(function () {}); }))
     .then(function () { return tell({ type: "push", id: opts.data.id, tag: opts.tag }); }));
 });
